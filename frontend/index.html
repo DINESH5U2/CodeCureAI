@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>ToxPredict — Drug Toxicity Analysis Platform</title>
+<link rel="stylesheet" href="styles.css"/>
+<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+const API = "http://localhost:8000";
+
+const EXAMPLES = [
+  { name: "Anthraquinone",  smiles: "O=C1c2ccccc2C(=O)c2ccccc21",             toxic: true  },
+  { name: "Chlorambucil",   smiles: "OC(=O)CCCc1ccc(N(CCCl)CCCl)cc1",         toxic: true  },
+  { name: "Doxorubicin",    smiles: "COc1cccc2c1C(=O)c1c(O)ccc(O)c1C2=O",     toxic: true  },
+  { name: "Aspirin",        smiles: "CC(=O)Oc1ccccc1C(=O)O",                   toxic: false },
+  { name: "Caffeine",       smiles: "Cn1cnc2c1c(=O)n(C)c(=O)n2C",             toxic: false },
+  { name: "Paracetamol",    smiles: "CC(=O)Nc1ccc(O)cc1",                      toxic: false },
+  { name: "Acetic Acid",    smiles: "CC(=O)O",                                 toxic: false },
+  { name: "Ibuprofen",      smiles: "CC(C)Cc1ccc(cc1)C(C)C(=O)O",             toxic: false },
+];
+
+/* ── Sidebar ── */
+function Sidebar({ onExample }) {
+  return (
+    <aside className="sidebar">
+      <div className="sb-logo">
+        <div className="sb-logo-mark">
+          <div className="sb-logo-icon">Tx</div>
+          <span className="sb-logo-name">ToxPredict</span>
+        </div>
+        <div className="sb-logo-sub">Drug Toxicity Platform</div>
+      </div>
+
+      <div className="sb-section">
+        <div className="sb-label">Model Configuration</div>
+        {[
+          ["Algorithm",    "XGBoost"],
+          ["Dataset",      "Tox21"],
+          ["Assay Target", "SR-MMP"],
+          ["Compounds",    "5,804"],
+          ["Descriptors",  "217 RDKit"],
+          ["Balancing",    "SMOTE"],
+          ["Threshold",    "0.30"],
+        ].map(([k, v]) => (
+          <div className="sb-stat" key={k}>
+            <span className="sb-stat-key">{k}</span>
+            <span className="sb-stat-val">{v}</span>
+          </div>
+        ))}
+      </div>
+
+      <div className="sb-section">
+        <div className="sb-label">Model Performance</div>
+        <div className="perf-grid">
+          {[["0.9296","ROC-AUC"],["86%","Recall"],["53%","Precision"],["0.65","F1 Score"]].map(([v,k]) => (
+            <div className="perf-card" key={k}>
+              <div className="perf-val">{v}</div>
+              <div className="perf-key">{k}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="sb-examples">
+        <div className="sb-label">Example Compounds</div>
+        {EXAMPLES.map(ex => (
+          <button key={ex.name} className="ex-btn" onClick={() => onExample(ex.smiles)}>
+            <span className={`ex-dot ${ex.toxic ? "toxic" : "safe"}`}/>
+            <span className="ex-label">{ex.name}</span>
+            <span style={{marginLeft:"auto",fontSize:"0.7rem",opacity:0.5,fontFamily:"var(--font-mono)"}}>
+              {ex.toxic ? "toxic" : "safe"}
+            </span>
+          </button>
+        ))}
+      </div>
+    </aside>
+  );
+}
+
+/* ── Result hero ── */
+function ResultHero({ data }) {
+  const toxic = data.prediction === 1;
+  const [w, setW] = useState(0);
+  useEffect(() => { setTimeout(() => setW(data.probability), 80); }, [data.probability]);
+  return (
+    <div className={`result-hero ${toxic ? "toxic" : "safe"}`}>
+      <div className="result-top">
+        <div>
+          <div className={`result-verdict ${toxic ? "toxic" : "safe"}`}>
+            {toxic ? "⚠ Toxic" : "✓ Non-Toxic"}
+          </div>
+          <div className="result-sub">SR-MMP Assay · Decision threshold 0.30</div>
+        </div>
+        <div className={`result-badge ${toxic ? "toxic" : "safe"}`}>
+          {data.confidence}% confidence
+        </div>
+      </div>
+      <p className="result-desc">
+        {toxic
+          ? "SR-MMP toxicity signal detected. This compound's structural features are associated with mitochondrial membrane potential disruption — a known mechanism of cellular toxicity linked to drug-induced liver injury. Experimental validation and structural optimization are strongly recommended."
+          : "No SR-MMP toxicity signal detected. The molecular structure does not exhibit features predictive of mitochondrial membrane potential disruption. Note: this is a computational screen — experimental validation remains essential before any preclinical or clinical consideration."}
+      </p>
+      <div className="prob-row">
+        <span className="prob-lbl">Toxicity probability</span>
+        <div className="prob-track">
+          <div className={`prob-fill ${toxic ? "toxic" : "safe"}`} style={{width: w + "%"}}/>
+        </div>
+        <span className={`prob-pct ${toxic ? "toxic" : "safe"}`}>{data.probability}%</span>
+      </div>
+    </div>
+  );
+}
+
+/* ── Mol card ── */
+function MolCard({ data }) {
+  return (
+    <div className="card">
+      <div className="card-hd">
+        <span>Molecular Structure</span>
+        <span style={{fontFamily:"var(--font-mono)",fontSize:"0.7rem",color:"var(--ink4)"}}>RDKit render</span>
+      </div>
+      <div className="mol-wrap">
+        <img src={`data:image/png;base64,${data.mol_image}`} alt="Structure"/>
+      </div>
+      <div className="smiles-tag">{data.smiles}</div>
+    </div>
+  );
+}
+
+/* ── Properties card ── */
+function PropsCard({ data }) {
+  const rows = [
+    ["Molecular Weight", data.properties.molecular_weight + " g/mol"],
+    ["LogP (lipophilicity)", data.properties.logP],
+    ["H-Bond Donors", data.properties.hbd],
+    ["H-Bond Acceptors", data.properties.hba],
+    ["TPSA", data.properties.tpsa + " Å²"],
+    ["Rotatable Bonds", data.properties.rotatable_bonds],
+    ["Aromatic Rings", data.properties.aromatic_rings],
+    ["Heavy Atoms", data.properties.heavy_atoms],
+    ["Total Rings", data.properties.rings],
+  ];
+  return (
+    <div className="card">
+      <div className="card-hd">Molecular Properties</div>
+      {rows.map(([k, v]) => (
+        <div className="prop-row" key={k}>
+          <span className="prop-k">{k}</span>
+          <span className="prop-v">{v}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ── Lipinski card ── */
+function LipCard({ data }) {
+  return (
+    <div className="card">
+      <div className="card-hd">
+        <span>Lipinski Rule of Five</span>
+        <span style={{fontFamily:"var(--font-mono)",fontSize:"0.7rem",color:"var(--ink4)"}}>{data.lipinski_passed}/4 passed</span>
+      </div>
+      <div className="lip-grid">
+        {Object.entries(data.lipinski).map(([rule, pass]) => (
+          <div className={`lip-item ${pass ? "pass" : "fail"}`} key={rule}>
+            <span className={`lip-icon ${pass ? "pass" : "fail"}`}>{pass ? "✓" : "✗"}</span>
+            <span className="lip-txt">{rule}</span>
+          </div>
+        ))}
+      </div>
+      <div className={`drug-row ${data.drug_like ? "pass" : "fail"}`}>
+        <span>{data.drug_like ? "✓" : "✗"}</span>
+        <span>{data.drug_like ? "Drug-like compound" : "Not drug-like"} — {data.lipinski_passed}/4 rules passed</span>
+      </div>
+    </div>
+  );
+}
+
+/* ── Feature importance card ── */
+function FeatCard({ features }) {
+  const max = Math.max(...features.map(f => f.importance));
+  return (
+    <div className="card">
+      <div className="card-hd">
+        <span>Top Predictive Descriptors</span>
+        <span style={{fontFamily:"var(--font-mono)",fontSize:"0.7rem",color:"var(--ink4)"}}>XGBoost feature importance</span>
+      </div>
+      {features.map(f => (
+        <div className="feat-row" key={f.name}>
+          <div className="feat-hd">
+            <span className="feat-name">{f.name}</span>
+            <span className="feat-score">{(f.importance * 100).toFixed(2)}%</span>
+          </div>
+          <div className="feat-track">
+            <div className="feat-fill" style={{width: (f.importance / max * 100) + "%"}}/>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/* ── ML Insights panel with tabs ── */
+function MLInsights({ features }) {
+  const [tab, setTab] = useState("shap");
+  const max = Math.max(...features.map(f => f.importance));
+
+  return (
+    <div className="insights-panel">
+      <div className="insights-tabs">
+        {[
+          ["shap",   "SHAP Analysis"],
+          ["feat",   "Feature Importance"],
+          ["about",  "Model Details"],
+          ["zinc",   "ZINC250k Experiment"],
+        ].map(([id, label]) => (
+          <button
+            key={id}
+            className={`tab-btn ${tab === id ? "active" : ""}`}
+            onClick={() => setTab(id)}
+          >{label}</button>
+        ))}
+      </div>
+
+      <div className="tab-content">
+        {/* SHAP tab */}
+        {tab === "shap" && (
+          <div className="tab-pane active">
+            <p className="tab-desc">
+              SHAP (SHapley Additive exPlanations) values quantify each molecular descriptor's contribution to the toxicity prediction across the full test set. Features with high positive SHAP values push compounds toward being predicted toxic; high negative values push toward non-toxic. This makes the model interpretable at a biological level.
+            </p>
+            <img src="shap_plot_srm.png" className="shap-img" alt="SHAP feature importance plot"
+              onError={e => { e.target.style.display='none'; e.target.nextSibling.style.display='block'; }}
+            />
+            <div style={{display:'none',padding:'40px',textAlign:'center',background:'var(--off)',borderRadius:'var(--radius)',border:'1px dashed var(--border2)',color:'var(--ink4)',fontSize:'0.85rem'}}>
+              Place <strong>shap_plot_srm.png</strong> in the same folder as this file to display the SHAP plot.
+            </div>
+          </div>
+        )}
+
+        {/* Feature importance tab */}
+        {tab === "feat" && (
+          <div className="tab-pane active">
+            <p className="tab-desc">
+              Top 8 molecular descriptors ranked by XGBoost feature importance score. These descriptors drive the model's toxicity predictions. VSA (van der Waals surface area) and logP-related features dominate, consistent with the known role of lipophilicity and molecular surface properties in mitochondrial uptake.
+            </p>
+            <div style={{marginTop:4}}>
+              {features.map((f, i) => (
+                <div className="feat-row" key={f.name}>
+                  <div className="feat-hd">
+                    <span style={{display:'flex',alignItems:'center',gap:8}}>
+                      <span style={{fontFamily:'var(--font-mono)',fontSize:'0.68rem',color:'var(--ink4)',minWidth:18}}>#{i+1}</span>
+                      <span className="feat-name">{f.name}</span>
+                    </span>
+                    <span className="feat-score">{(f.importance * 100).toFixed(3)}%</span>
+                  </div>
+                  <div className="feat-track">
+                    <div className="feat-fill" style={{width: (f.importance / max * 100) + "%"}}/>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Model details tab */}
+        {tab === "about" && (
+          <div className="tab-pane active">
+            <p className="tab-desc">Full pipeline details for reproducibility and judge review.</p>
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:14}}>
+              {[
+                ["Algorithm", "XGBoost Classifier (n_estimators=300, max_depth=5, lr=0.05)"],
+                ["Dataset", "Tox21 — 7,831 compounds, filtered to 5,804 for SR-MMP assay"],
+                ["Features", "217 RDKit molecular descriptors computed from SMILES strings"],
+                ["Assay Target", "SR-MMP — Stress Response Mitochondrial Membrane Potential"],
+                ["Class Balance", "SMOTE oversampling: 15.8% toxic → 50/50 balanced training set"],
+                ["Train/Test Split", "80/20 stratified split, test set kept in original distribution"],
+                ["Imputation", "Median imputation for NaN + infinity clipping at ±1×10⁹"],
+                ["Threshold", "0.30 (recall-optimized — minimizes missed toxic compounds)"],
+                ["ROC-AUC", "0.9296 on held-out test set"],
+                ["Toxic Recall", "0.86 — model detects 86% of all toxic compounds"],
+                ["Toxic Precision", "0.53 — ~half of flagged compounds are true positives"],
+                ["Training Env", "Google Colab (GPU runtime), Python 3.10"],
+              ].map(([k,v]) => (
+                <div key={k} style={{background:'var(--off)',border:'1px solid var(--border)',borderRadius:'var(--radius)',padding:'13px 15px'}}>
+                  <div style={{fontSize:'0.67rem',fontWeight:600,letterSpacing:'0.1em',textTransform:'uppercase',color:'var(--ink4)',marginBottom:5}}>{k}</div>
+                  <div style={{fontSize:'0.83rem',color:'var(--ink2)',lineHeight:1.55}}>{v}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ZINC250k tab */}
+        {tab === "zinc" && (
+          <div className="tab-pane active">
+            <p className="tab-desc">
+              The ZINC250k dataset (249,455 drug-like molecules with precomputed logP, QED, SAS) was used for feature engineering. The key drug-likeness descriptors — logP, QED (quantitative estimate of drug-likeness), and SAS (synthetic accessibility score) — were identified from ZINC250k and then independently computed for all Tox21 compounds using RDKit. This expanded the feature set from 217 → 220 descriptors.
+            </p>
+            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:12,margin:'20px 0'}}>
+              {[
+                ["217 → 220","Feature Expansion","Added logP, QED, SAS"],
+                ["0.9296","Baseline AUC","Original 217 features"],
+                ["0.9270","ZINC AUC","With 3 extra features"],
+                ["-0.26%","AUC Change","Marginal decrease"],
+                ["249,455","ZINC Molecules","Reference dataset size"],
+                ["Final: 217","Retained Features","Original model kept"],
+              ].map(([v,k,sub]) => (
+                <div key={k} style={{background:'var(--off)',border:'1px solid var(--border)',borderRadius:'var(--radius)',padding:'14px',textAlign:'center'}}>
+                  <div style={{fontFamily:'var(--font-display)',fontSize:'1.2rem',fontWeight:700,color:'var(--teal-dark)',lineHeight:1,marginBottom:4}}>{v}</div>
+                  <div style={{fontSize:'0.7rem',fontWeight:600,color:'var(--ink3)',letterSpacing:'0.05em',textTransform:'uppercase',marginBottom:3}}>{k}</div>
+                  <div style={{fontSize:'0.72rem',color:'var(--ink4)'}}>{sub}</div>
+                </div>
+              ))}
+            </div>
+            <div style={{background:'var(--amber-light)',border:'1px solid #fde68a',borderRadius:'var(--radius)',padding:'14px 16px',fontSize:'0.83rem',color:'var(--amber)',lineHeight:1.65}}>
+              <strong style={{color:'var(--ink2)'}}>Conclusion:</strong> The original 217 RDKit descriptors already comprehensively encode lipophilicity and drug-likeness information. Adding ZINC-derived features introduced minor redundancy, resulting in a marginal AUC decrease of 0.26%. The baseline 217-feature model was retained as the production model.
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ── Main App ── */
+function App() {
+  const [smiles, setSmiles] = useState("");
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const inputRef = useRef();
+
+  const analyze = async (smi) => {
+    const s = (smi || smiles).trim();
+    if (!s) return;
+    setLoading(true); setError(null); setResult(null);
+    try {
+      const res = await fetch(`${API}/predict`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ smiles: s }),
+      });
+      if (!res.ok) { const e = await res.json(); throw new Error(e.detail || "Prediction failed"); }
+      setResult(await res.json());
+    } catch(e) { setError(e.message); }
+    finally { setLoading(false); }
+  };
+
+  const handleExample = (smi) => { setSmiles(smi); analyze(smi); };
+
+  return (
+    <div className="shell">
+      <Sidebar onExample={handleExample}/>
+
+      <main className="main">
+        {/* Header */}
+        <div className="page-header">
+          <div className="page-eyebrow">Bio + AI Hackathon · Track A</div>
+          <h1 className="page-title">Drug <em>Toxicity</em><br/>Prediction</h1>
+          <p className="page-desc">
+            Screen molecular compounds for SR-MMP toxicity using a machine learning model trained on the Tox21 benchmark. Input any SMILES string to get an instant toxicity assessment with molecular property analysis.
+          </p>
+        </div>
+
+        {/* Stats */}
+        <div className="stats-row">
+          {[
+            ["0.9296","ROC-AUC Score"],
+            ["5,804","Training Compounds"],
+            ["217","Molecular Features"],
+            ["86%","Toxic Recall"],
+            ["SR-MMP","Assay Target"],
+          ].map(([v,k]) => (
+            <div className="stat-chip" key={k}>
+              <div className="stat-chip-val">{v}</div>
+              <div className="stat-chip-key">{k}</div>
+            </div>
+          ))}
+        </div>
+
+        {/* Input */}
+        <div className="input-card">
+          <div className="input-lbl">SMILES Input</div>
+          <div className="input-row">
+            <input
+              ref={inputRef}
+              className="smiles-input"
+              value={smiles}
+              onChange={e => setSmiles(e.target.value)}
+              onKeyDown={e => e.key === "Enter" && analyze()}
+              placeholder="e.g. CC(=O)Oc1ccccc1C(=O)O — press Enter or click Analyze"
+            />
+            <button className="analyze-btn" onClick={() => analyze()} disabled={loading || !smiles.trim()}>
+              {loading ? "Analyzing…" : "Analyze Compound →"}
+            </button>
+          </div>
+          <div className="assay-pill">
+            <span>⚗</span>
+            <span>
+              <strong>SR-MMP Assay:</strong> Stress Response — Mitochondrial Membrane Potential. Detects compounds that disrupt mitochondrial function, a key mechanism of cellular toxicity associated with ATP synthesis interference and apoptosis induction.
+            </span>
+          </div>
+        </div>
+
+        {/* Error */}
+        {error && <div className="error-box"><span>⚠</span> {error}. Verify the SMILES string and try again.</div>}
+
+        {/* Loading */}
+        {loading && (
+          <div className="loading-wrap">
+            <div className="spinner"/>
+            <div className="loading-txt">Computing 217 molecular descriptors…</div>
+          </div>
+        )}
+
+        {/* Results */}
+        {result && !loading && (
+          <>
+            <ResultHero data={result}/>
+            <div className="two-col">
+              <div>
+                <MolCard data={result}/>
+                <div style={{marginTop:18}}><LipCard data={result}/></div>
+              </div>
+              <div>
+                <PropsCard data={result}/>
+              </div>
+            </div>
+            <FeatCard features={result.top_features}/>
+            <MLInsights features={result.top_features}/>
+          </>
+        )}
+
+        {/* Empty state */}
+        {!result && !loading && !error && (
+          <div className="empty">
+            <div className="empty-icon">🧬</div>
+            <div className="empty-title">Ready to analyze a compound</div>
+            <div className="empty-desc">Enter a SMILES string above, or select one of the example compounds from the sidebar to begin.</div>
+          </div>
+        )}
+
+        {/* Disclaimer */}
+        <div className="disclaimer">
+          <strong style={{color:"var(--ink2)"}}>⚠ Disclaimer:</strong> ToxPredict provides computational predictions only and should not replace experimental validation or clinical judgment. Predictions are specific to the SR-MMP assay. Model trained on Tox21 benchmark data (ROC-AUC 0.9296). Built with RDKit · XGBoost · SHAP · FastAPI · HTML.
+        </div>
+      </main>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
